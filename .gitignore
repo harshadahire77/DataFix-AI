@@ -2,110 +2,179 @@
 # DataFix AI - Git Ignore Configuration
 # ==========================================
 
-# Environment variables and API secrets
-.env
-.env.*
-!.env.example
 
-# Virtual environments
+# ==========================================
+# 1. Python Cache and Compiled Files
+# ==========================================
+
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+
+
+# ==========================================
+# 2. Virtual Environments
+# ==========================================
+
 venv/
 .venv/
 env/
 ENV/
+virtualenv/
+.python-version
 
-# Python cache and compiled files
-__pycache__/
-*.py[cod]
-*$py.class
 
-# Python packages and build artifacts
+# ==========================================
+# 3. Environment Variables and API Secrets
+# ==========================================
+
+.env
+.env.*
+!.env.example
+
+*.pem
+*.key
+credentials.json
+service_account.json
+service-account.json
+secrets.json
+
+.streamlit/secrets.toml
+
+
+# ==========================================
+# 4. Testing and Code Coverage
+# ==========================================
+
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+coverage.json
+.tox/
+.nox/
+.hypothesis/
+test-results/
+.pyre/
+.mypy_cache/
+.ruff_cache/
+
+
+# ==========================================
+# 5. SQLite Database Files
+# ==========================================
+
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+
+# ==========================================
+# 6. Generated and Uploaded Datasets
+# ==========================================
+
+data/output/*
+!data/output/.gitkeep
+
+data/uploads/*
+!data/uploads/.gitkeep
+
+data/private/
+data/temp/
+data/processed/
+data/raw/
+
+cleaned_*.csv
+
+
+# ==========================================
+# 7. Logs and Temporary Files
+# ==========================================
+
+*.log
+logs/
+temp/
+tmp/
+*.tmp
+*.bak
+*.swp
+*.swo
+*.old
+
+
+# ==========================================
+# 8. Python Build and Distribution
+# ==========================================
+
 build/
 dist/
 *.egg-info/
 .eggs/
 *.egg
 pip-wheel-metadata/
+pip-log.txt
 
-# Testing and coverage
-.pytest_cache/
-.coverage
-.coverage.*
-htmlcov/
-coverage.xml
-.tox/
-.nox/
 
-# Python development tools
-.mypy_cache/
-.ruff_cache/
-.pytype/
-.pyre/
+# ==========================================
+# 9. IDE and Editor Configuration
+# ==========================================
 
-# Jupyter Notebook
-.ipynb_checkpoints/
-
-# SQLite databases
-*.db
-*.db-journal
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite3
-*.sqlite3-journal
-*.sqlite3-wal
-*.sqlite3-shm
-
-# LangGraph local state
-.langgraph_api/
-.langgraph/
-
-# Streamlit secrets
-.streamlit/secrets.toml
-
-# Generated datasets
-data/output/*
-!data/output/.gitkeep
-
-# Private uploaded datasets
-data/uploads/*
-!data/uploads/.gitkeep
-
-# Generated reports
-reports/output/
-
-# Application logs
-logs/
-*.log
-
-# Temporary files
-temp/
-tmp/
-*.tmp
-*.bak
-
-# VS Code
 .vscode/
-
-# PyCharm and IntelliJ
 .idea/
+*.code-workspace
+.history/
 
-# Windows system files
+
+# ==========================================
+# 10. Operating System Files
+# ==========================================
+
+.DS_Store
 Thumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 
-# macOS system files
-.DS_Store
-
-# Linux temporary files
-*~
-
-# Private keys and certificates
-*.pem
-*.key
-*.p12
-*.pfx
 
 # ==========================================
-# End of Git Ignore Configuration
+# 11. Jupyter Notebook Checkpoints
+# ==========================================
+
+.ipynb_checkpoints/
+
+
+# ==========================================
+# 12. Streamlit Configuration
+# ==========================================
+
+.streamlit/cache/
+!.streamlit/config.toml
+
+
+# ==========================================
+# 13. AI and Model Cache
+# ==========================================
+
+.cache/
+models/
+model_cache/
+.langchain/
+.langgraph/
+
+
+# ==========================================
+# End of DataFix AI Git Ignore
 # ==========================================
