@@ -1,9 +1,18 @@
 [theme]
-primaryColor = "#14B8A6"
-backgroundColor = "#0E1117"
-secondaryBackgroundColor = "#1C2330"
-textColor = "#F8FAFC"
+base = "dark"
+primaryColor = "#818CF8"
+backgroundColor = "#090E1A"
+secondaryBackgroundColor = "#141D2E"
+textColor = "#F1F5F9"
 font = "sans serif"
 
 [server]
 maxUploadSize = 10
+enableXsrfProtection = true
+enableCORS = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

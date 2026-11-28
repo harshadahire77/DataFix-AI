@@ -1,0 +1,13 @@
+employee_id,name,age,salary,department,city,experience
+00101,Rahul,25,45000,IT,Pune,2
+00102,Priya,,55000,HR,mumbai,4
+00103,Amit,-8,60000,Finance,PUNE,3
+00104,Sneha,unknown,,IT,Delhi,5
+00101,Rahul,25,45000,IT,Pune,2
+00105,Neha,30,99999999,HR,MUMBAI,6
+00106,Rohit,28,35000,Finance,delhi,-3
+00107,Anjali,27,40000,IT,pune,3
+00108,Karan,32,invalid,HR,Mumbai,7
+00109,Pooja,26,48000,Finance,Pune,2
+00110,Vijay,35,75000,IT,Delhi,10
+00111,Shreya,24,42000,HR,mumbai,1
