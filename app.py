@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import tempfile
 import time
 
 from html import escape
@@ -18,23 +19,14 @@ from workflow.graph import build_graph
 from tools.rule_tools import detect_columns, build_rules
 from tools.profiling_tools import profile_dataset
 
-from config import (
-    get_model_candidates,
-    allow_offline_fallback
-)
-
-from database.memory import (
-    initialize_database,
-    save_investigation,
-    get_recent_investigations,
-    get_investigation,
-    get_statistics
-)
-
 
 # ==========================================
 # 1. APPLICATION CONFIGURATION
 # ==========================================
+
+PUBLIC_DEMO = bool(
+    globals().get("PUBLIC_DEMO", False)
+)
 
 st.set_page_config(
     page_title="DataFix AI | Intelligent Data Workspace",
@@ -50,9 +42,31 @@ LOGO_PATH = ROOT / "assets" / "logo.svg"
 
 MAX_FILE_SIZE = 10 * 1024 * 1024
 
+MAX_DEMO_HISTORY = 20
+
 
 # ==========================================
-# 2. DATAFIX AI BRAND LOGO
+# 2. LOCAL DATABASE IMPORTS
+# ==========================================
+
+if not PUBLIC_DEMO:
+
+    from config import (
+        get_model_candidates,
+        allow_offline_fallback
+    )
+
+    from database.memory import (
+        initialize_database,
+        save_investigation,
+        get_recent_investigations as db_recent,
+        get_investigation as db_investigation,
+        get_statistics as db_statistics
+    )
+
+
+# ==========================================
+# 3. BRAND LOGO
 # ==========================================
 
 DEFAULT_LOGO = """
@@ -93,11 +107,11 @@ DEFAULT_LOGO = """
 
     </g>
 
-    <circle cx="87" cy="82" r="22"
-            fill="#101725"/>
+    <circle cx="87" cy="82"
+            r="22" fill="#101725"/>
 
-    <circle cx="87" cy="82" r="18"
-            fill="#2DD4BF"/>
+    <circle cx="87" cy="82"
+            r="18" fill="#2DD4BF"/>
 
     <path d="M78 82 L84 88 L97 75"
           fill="none"
@@ -129,7 +143,7 @@ LOGO_BASE64 = load_logo()
 
 
 # ==========================================
-# 3. LOAD CUSTOM CSS
+# 4. LOAD CUSTOM CSS
 # ==========================================
 
 if CSS_PATH.exists():
@@ -142,8 +156,6 @@ else:
 
     st.warning("Custom stylesheet not found.")
 
-
-# Additional logo and navigation styling
 
 st.html("""
 <style>
@@ -199,7 +211,7 @@ st.html("""
 
 
 # ==========================================
-# 4. DEFAULT QUALITY RULES
+# 5. DEFAULT QUALITY RULES
 # ==========================================
 
 DEFAULT_RULES = {
@@ -231,7 +243,7 @@ PAGES = {
 
 
 # ==========================================
-# 5. SESSION STATE
+# 6. SESSION STATE
 # ==========================================
 
 defaults = {
@@ -239,7 +251,8 @@ defaults = {
     "df_run": None,
     "df_draft": None,
     "df_mode": "offline",
-    "df_max_attempts": 3
+    "df_max_attempts": 3,
+    "demo_history": []
 }
 
 for key, value in defaults.items():
@@ -249,19 +262,105 @@ for key, value in defaults.items():
         st.session_state[key] = value
 
 
-try:
+if PUBLIC_DEMO:
 
-    initialize_database()
+    st.session_state.df_mode = "offline"
 
-    DATABASE_READY = True
-
-except Exception:
-
-    DATABASE_READY = False
+    st.session_state.df_max_attempts = 1
 
 
 # ==========================================
-# 6. UI COMPONENTS
+# 7. DATABASE INITIALIZATION
+# ==========================================
+
+DATABASE_READY = False
+
+if not PUBLIC_DEMO:
+
+    try:
+
+        initialize_database()
+
+        DATABASE_READY = True
+
+    except Exception:
+
+        DATABASE_READY = False
+
+
+# ==========================================
+# 8. HISTORY ABSTRACTION
+# ==========================================
+
+def get_recent_investigations(limit=10):
+
+    if PUBLIC_DEMO:
+
+        return list(
+            reversed(st.session_state.demo_history)
+        )[:limit]
+
+    return db_recent(limit=limit)
+
+
+def get_investigation(run_id):
+
+    if PUBLIC_DEMO:
+
+        for record in st.session_state.demo_history:
+
+            if record["run_id"] == run_id:
+
+                return record
+
+        return None
+
+    return db_investigation(run_id)
+
+
+def get_statistics():
+
+    if not PUBLIC_DEMO:
+
+        return db_statistics()
+
+    records = st.session_state.demo_history
+
+    successful = sum(
+        record["status"] == "completed"
+        for record in records
+    )
+
+    cancelled = sum(
+        record["status"] == "cancelled"
+        for record in records
+    )
+
+    return {
+        "total_runs": len(records),
+
+        "successful_runs": successful,
+
+        "cancelled_runs": cancelled,
+
+        "failed_runs": (
+            len(records)
+            - successful
+            - cancelled
+        ),
+
+        "average_duration": (
+            sum(
+                record["duration_seconds"]
+                for record in records
+            ) / len(records)
+            if records else 0
+        )
+    }
+
+
+# ==========================================
+# 9. UI COMPONENTS
 # ==========================================
 
 def go_to(page):
@@ -269,6 +368,33 @@ def go_to(page):
     st.session_state.df_page = page
 
     st.rerun()
+
+
+def brand_block(subtitle="INTELLIGENT WORKSPACE"):
+
+    st.html(f"""
+        <div class="df-brand">
+
+            <img
+                src="data:image/svg+xml;base64,{LOGO_BASE64}"
+                class="df-brand-logo"
+                alt="DataFix AI Logo"
+            />
+
+            <div>
+
+                <div class="df-brand-title">
+                    DataFix AI
+                </div>
+
+                <div class="df-brand-subtitle">
+                    {escape(subtitle)}
+                </div>
+
+            </div>
+
+        </div>
+    """)
 
 
 def page_header(title, description):
@@ -309,7 +435,12 @@ def hero(label, title, description):
     """)
 
 
-def agent_card(name, description, status, style=""):
+def agent_card(
+    name,
+    description,
+    status,
+    style=""
+):
 
     if style not in {
         "", "done", "waiting", "failed"
@@ -342,9 +473,16 @@ def agent_card(name, description, status, style=""):
 
 def footer():
 
-    st.html("""
+    mode_label = (
+        "Public Demo"
+        if PUBLIC_DEMO
+        else "Intelligent Data Workspace"
+    )
+
+    st.html(f"""
         <div class="df-footer">
-            DataFix AI · Intelligent Data Workspace · v1.0
+            DataFix AI · {mode_label}
+            · Individual Project · v1.0
         </div>
     """)
 
@@ -449,7 +587,7 @@ def add_event(run, message):
 
 
 # ==========================================
-# 7. DATASET MANAGEMENT
+# 10. DATASET MANAGEMENT
 # ==========================================
 
 def load_draft(
@@ -457,6 +595,12 @@ def load_draft(
     dataset_name,
     is_sample=False
 ):
+
+    if PUBLIC_DEMO and not is_sample:
+
+        raise PermissionError(
+            "Public demo supports synthetic data only."
+        )
 
     if len(raw_data) > MAX_FILE_SIZE:
 
@@ -530,11 +674,13 @@ if st.session_state.df_draft is None:
 
     except Exception:
 
-        pass
+        st.warning(
+            "Sample dataset could not be loaded."
+        )
 
 
 # ==========================================
-# 8. DATABASE MEMORY
+# 11. INVESTIGATION HISTORY
 # ==========================================
 
 def finalize_run(run):
@@ -551,6 +697,69 @@ def finalize_run(run):
         time.perf_counter()
         - run["start_time"]
     )
+
+    if PUBLIC_DEMO:
+
+        result = run["result"]
+
+        record = {
+            "run_id": run["run_id"],
+
+            "dataset_name": run["dataset_name"],
+
+            "mode": "offline",
+
+            "status": result.get(
+                "status", "unknown"
+            ),
+
+            "created_at": datetime.now(
+                timezone.utc
+            ).isoformat(),
+
+            "duration_seconds": duration,
+
+            "attempts": result.get(
+                "attempts", 0
+            ),
+
+            "profile": result.get(
+                "profile", {}
+            ),
+
+            "repair_plan": result.get(
+                "repair_plan", {}
+            ),
+
+            "verification": result.get(
+                "verification", {}
+            ),
+
+            "execution_history": result.get(
+                "execution_history", []
+            ),
+
+            "approvals": run["approvals"].copy()
+        }
+
+        st.session_state.demo_history.append(
+            record
+        )
+
+        st.session_state.demo_history = (
+            st.session_state.demo_history[
+                -MAX_DEMO_HISTORY:
+            ]
+        )
+
+        run["saved"] = True
+
+        add_event(
+            run,
+            "Investigation saved to session history."
+        )
+
+        return
 
     try:
 
@@ -642,7 +851,50 @@ def record_result(run):
 
 
 # ==========================================
-# 9. LANGGRAPH WORKFLOW
+# 12. PUBLIC DEMO OUTPUT MANAGEMENT
+# ==========================================
+
+def finalize_demo_output(run):
+
+    if not PUBLIC_DEMO:
+
+        return
+
+    if is_pending(run):
+
+        return
+
+    temp_dir = run.get("temp_dir")
+
+    if temp_dir is None:
+
+        return
+
+    try:
+
+        if get_status(run) == "completed":
+
+            run["csv_bytes"] = (
+                run["output_path"].read_bytes()
+            )
+
+    except OSError:
+
+        run["result"]["status"] = "workflow_error"
+
+        run["result"]["error"] = (
+            "Demo CSV export could not be read."
+        )
+
+    finally:
+
+        temp_dir.cleanup()
+
+        run["temp_dir"] = None
+
+
+# ==========================================
+# 13. LANGGRAPH WORKFLOW
 # ==========================================
 
 def start_workflow():
@@ -657,18 +909,45 @@ def start_workflow():
 
         return
 
+    if PUBLIC_DEMO and not draft["is_sample"]:
+
+        st.error(
+            "Public demo supports synthetic data only."
+        )
+
+        return
+
     df = draft["df"]
 
     run_id = uuid4().hex
 
-    mode = st.session_state.df_mode
-
-    output_path = (
-        ROOT
-        / "data"
-        / "output"
-        / f"cleaned_{run_id}.csv"
+    mode = (
+        "offline"
+        if PUBLIC_DEMO
+        else st.session_state.df_mode
     )
+
+    temp_dir = None
+
+    if PUBLIC_DEMO:
+
+        temp_dir = tempfile.TemporaryDirectory(
+            prefix="datafix_demo_"
+        )
+
+        output_path = (
+            Path(temp_dir.name)
+            / f"cleaned_{run_id}.csv"
+        )
+
+    else:
+
+        output_path = (
+            ROOT
+            / "data"
+            / "output"
+            / f"cleaned_{run_id}.csv"
+        )
 
     rules = {
         column: rule.copy()
@@ -677,30 +956,54 @@ def start_workflow():
 
     initial_state = {
         "mode": mode,
+
         "rules": rules,
+
         "attempts": 0,
-        "max_attempts": st.session_state.df_max_attempts,
+
+        "max_attempts": (
+            1 if PUBLIC_DEMO
+            else st.session_state.df_max_attempts
+        ),
+
         "approved": False,
+
         "status": "started"
     }
 
     run = {
         "run_id": run_id,
+
         "dataset_name": draft["name"],
+
         "mode": mode,
+
         "rules": rules,
+
         "original_df": df.copy(deep=True),
+
         "output_path": output_path,
+
+        "temp_dir": temp_dir,
+
+        "csv_bytes": None,
+
         "config": {
             "configurable": {
                 "thread_id": run_id
             }
         },
+
         "result": initial_state,
+
         "approvals": [],
+
         "events": [],
+
         "plan_history": [],
+
         "start_time": time.perf_counter(),
+
         "saved": False
     }
 
@@ -731,6 +1034,8 @@ def start_workflow():
             "error": type(error).__name__
         }
 
+    finalize_demo_output(run)
+
     record_result(run)
 
     finalize_run(run)
@@ -748,8 +1053,11 @@ def resume_workflow(approved):
 
     run["approvals"].append({
         "attempt": pause["attempt"],
+
         "approved": approved,
+
         "plan": pause["plan"],
+
         "timestamp": datetime.now(
             timezone.utc
         ).isoformat()
@@ -780,6 +1088,8 @@ def resume_workflow(approved):
             "error": type(error).__name__
         }
 
+    finalize_demo_output(run)
+
     record_result(run)
 
     finalize_run(run)
@@ -793,13 +1103,17 @@ def new_investigation():
 
         return
 
+    if run and run.get("temp_dir"):
+
+        run["temp_dir"].cleanup()
+
     st.session_state.df_run = None
 
     go_to("Datasets")
 
 
 # ==========================================
-# 10. DYNAMIC DATA QUALITY RULES
+# 14. DYNAMIC QUALITY RULES
 # ==========================================
 
 def configure_rules(draft):
@@ -819,7 +1133,9 @@ def configure_rules(draft):
         and column not in detected["empty_columns"]
     ]
 
-    st.subheader("Automatic column detection")
+    st.subheader(
+        "Automatic column detection"
+    )
 
     c1, c2, c3 = st.columns(3)
 
@@ -838,7 +1154,9 @@ def configure_rules(draft):
         len(detected["protected_columns"])
     )
 
-    with st.expander("View column classifications"):
+    with st.expander(
+        "View column classifications"
+    ):
 
         st.write(
             "Numeric candidates:",
@@ -869,27 +1187,39 @@ def configure_rules(draft):
 
     numeric_columns = st.multiselect(
         "Numeric columns",
+
         options=eligible,
+
         default=[
             c for c in eligible
             if previous.get(c, {}).get("numeric")
         ],
+
         key=f"numeric_{dataset_key}",
-        help="Invalid numeric values become missing."
+
+        help=(
+            "Invalid numeric values become missing."
+        )
     )
 
     non_negative_columns = st.multiselect(
         "Non-negative columns",
+
         options=numeric_columns,
+
         default=[
             c for c in numeric_columns
             if previous.get(c, {}).get("non_negative")
         ],
+
         key=(
             f"negative_{dataset_key}_"
             f"{tuple(numeric_columns)}"
         ),
-        help="Select columns where negatives are invalid."
+
+        help=(
+            "Select columns where negatives are invalid."
+        )
     )
 
     text_options = [
@@ -899,15 +1229,19 @@ def configure_rules(draft):
 
     text_columns = st.multiselect(
         "Text normalization columns",
+
         options=text_options,
+
         default=[
             c for c in text_options
             if previous.get(c, {}).get("normalize_text")
         ],
+
         key=(
             f"text_{dataset_key}_"
             f"{tuple(numeric_columns)}"
         ),
+
         help=(
             "Trims whitespace and converts text "
             "to title case. Avoid acronyms."
@@ -920,7 +1254,9 @@ def configure_rules(draft):
         text_columns
     )
 
-    with st.expander("View generated rules"):
+    with st.expander(
+        "View generated rules"
+    ):
 
         st.json(draft["rules"])
 
@@ -931,26 +1267,32 @@ def configure_rules(draft):
 
 
 # ==========================================
-# 11. CHARTS AND ANALYTICS
+# 15. CHARTS AND ANALYTICS
 # ==========================================
 
 def chart_theme(fig, height=320):
 
     fig.update_layout(
         template="plotly_dark",
+
         paper_bgcolor="#141d2e",
+
         plot_bgcolor="#141d2e",
+
         font={
             "color": "#cbd5e1",
             "size": 12
         },
+
         margin={
             "l": 25,
             "r": 25,
             "t": 45,
             "b": 30
         },
+
         height=height,
+
         legend={
             "orientation": "h",
             "y": 1.12
@@ -974,8 +1316,11 @@ def show_chart(fig):
 
     st.plotly_chart(
         fig,
+
         use_container_width=True,
+
         theme=None,
+
         config={
             "displaylogo": False,
             "responsive": True
@@ -1024,7 +1369,9 @@ def quality_chart(profile):
     fig = go.Figure(
         go.Bar(
             x=categories,
+
             y=values,
+
             marker_color=[
                 "#818cf8",
                 "#38bdf8",
@@ -1032,8 +1379,11 @@ def quality_chart(profile):
                 "#fbbf24",
                 "#2dd4bf"
             ],
+
             text=values,
+
             textposition="outside",
+
             cliponaxis=False
         )
     )
@@ -1042,7 +1392,9 @@ def quality_chart(profile):
         title="Detected issues"
     )
 
-    show_chart(chart_theme(fig))
+    show_chart(
+        chart_theme(fig)
+    )
 
 
 def comparison_chart(report):
@@ -1073,8 +1425,11 @@ def comparison_chart(report):
     fig.add_trace(
         go.Bar(
             name="Before repair",
+
             x=categories,
+
             y=before,
+
             marker_color="#64748b"
         )
     )
@@ -1082,8 +1437,11 @@ def comparison_chart(report):
     fig.add_trace(
         go.Bar(
             name="After repair",
+
             x=categories,
+
             y=after,
+
             marker_color="#818cf8"
         )
     )
@@ -1092,7 +1450,9 @@ def comparison_chart(report):
         barmode="group"
     )
 
-    show_chart(chart_theme(fig, 350))
+    show_chart(
+        chart_theme(fig, 350)
+    )
 
 
 def dataset_metrics(df):
@@ -1146,7 +1506,7 @@ def statistics_metrics(stats):
 
 
 # ==========================================
-# 12. AGENT MISSION CONTROL
+# 16. AGENT MISSION CONTROL
 # ==========================================
 
 def mission_control(run):
@@ -1197,21 +1557,32 @@ def mission_control(run):
 
     plan = get_plan(run)
 
-    report = result.get("verification", {})
+    report = result.get(
+        "verification", {}
+    )
 
     completed = status == "completed"
 
     cancelled = status == "cancelled"
 
-    approved = result.get("approved", False)
+    approved = result.get(
+        "approved", False
+    )
 
     # Profiler Agent
 
     agent_card(
         "01 · Profiler Agent",
+
         "Dataset quality profile generation.",
-        "COMPLETED" if profile_available else "NOT CONFIRMED",
-        "done" if profile_available else ""
+
+        "COMPLETED"
+        if profile_available
+        else "NOT CONFIRMED",
+
+        "done"
+        if profile_available
+        else ""
     )
 
     # Planning Agent
@@ -1229,9 +1600,16 @@ def mission_control(run):
 
         agent_card(
             "02 · Planning Agent",
+
             f"Source: {planner_source(run)}",
-            "PLAN READY" if pending else "PLAN GENERATED",
-            "done" if pending or completed else ""
+
+            "PLAN READY"
+            if pending
+            else "PLAN GENERATED",
+
+            "done"
+            if pending or completed
+            else ""
         )
 
     else:
@@ -1284,7 +1662,7 @@ def mission_control(run):
     repair_confirmed = (
         completed
         or bool(report)
-        or bool(result.get("execution_history"))
+        or status in {"repaired", "verified"}
     )
 
     if repair_confirmed and not pending:
@@ -1300,8 +1678,11 @@ def mission_control(run):
 
         agent_card(
             "04 · Repair Agent",
+
             "Executes only approved operations.",
-            "NOT EXECUTED" if pending or cancelled
+
+            "NOT EXECUTED"
+            if pending or cancelled
             else "NOT CONFIRMED"
         )
 
@@ -1335,54 +1716,42 @@ def mission_control(run):
 
 
 # ==========================================
-# 13. PROFESSIONAL SIDEBAR WITH LOGO
+# 17. PROFESSIONAL SIDEBAR
 # ==========================================
 
 with st.sidebar:
 
-    st.html(f"""
-        <div class="df-brand">
+    brand_block()
 
-            <img
-                src="data:image/svg+xml;base64,{LOGO_BASE64}"
-                class="df-brand-logo"
-                alt="DataFix AI Logo"
-            />
-
-            <div>
-
-                <div class="df-brand-title">
-                    DataFix AI
-                </div>
-
-                <div class="df-brand-subtitle">
-                    INTELLIGENT WORKSPACE
-                </div>
-
-            </div>
-
-        </div>
-
+    st.html("""
         <div class="df-nav-label">
             WORKSPACE
         </div>
     """)
 
-    for page, icon in PAGES.items():
+    for page_name, icon in PAGES.items():
 
         selected = (
-            st.session_state.df_page == page
+            st.session_state.df_page == page_name
         )
 
         if st.button(
-            page,
+            page_name,
+
             icon=f":material/{icon}:",
-            key=f"navigation_{page}",
-            type="primary" if selected else "secondary",
+
+            key=f"navigation_{page_name}",
+
+            type=(
+                "primary"
+                if selected
+                else "secondary"
+            ),
+
             use_container_width=True
         ):
 
-            go_to(page)
+            go_to(page_name)
 
     st.divider()
 
@@ -1392,22 +1761,37 @@ with st.sidebar:
         </div>
     """)
 
-    st.radio(
-        "Mode for next investigation",
-        ["offline", "online"],
-        key="df_mode",
-        format_func=lambda mode: (
-            "Offline · Rule-based"
-            if mode == "offline"
-            else "Online · Gemini AI"
-        )
-    )
+    if PUBLIC_DEMO:
 
-    if st.session_state.df_mode == "online":
+        st.success(
+            "Public Demo Mode"
+        )
 
         st.caption(
-            "Use non-sensitive synthetic data."
+            "Offline planning · Synthetic data only"
         )
+
+    else:
+
+        st.radio(
+            "Mode for next investigation",
+
+            ["offline", "online"],
+
+            key="df_mode",
+
+            format_func=lambda mode: (
+                "Offline · Rule-based"
+                if mode == "offline"
+                else "Online · Gemini AI"
+            )
+        )
+
+        if st.session_state.df_mode == "online":
+
+            st.caption(
+                "Use non-sensitive synthetic data."
+            )
 
     st.divider()
 
@@ -1415,7 +1799,9 @@ with st.sidebar:
 
     if current_run:
 
-        st.caption("CURRENT INVESTIGATION")
+        st.caption(
+            "CURRENT INVESTIGATION"
+        )
 
         st.text(
             current_run["dataset_name"]
@@ -1429,23 +1815,49 @@ with st.sidebar:
 
     else:
 
-        st.caption("No active investigation")
+        st.caption(
+            "No active investigation"
+        )
 
-    if DATABASE_READY:
+    if PUBLIC_DEMO:
 
-        st.caption("SQLite storage available")
+        st.caption(
+            "Session-isolated investigation history"
+        )
+
+    elif DATABASE_READY:
+
+        st.caption(
+            "SQLite storage available"
+        )
 
     else:
 
-        st.warning("SQLite storage unavailable")
+        st.warning(
+            "SQLite storage unavailable"
+        )
 
     st.caption(
-        "DataFix AI · Local workspace · v1.0"
+        "DataFix AI · Public Demo · v1.0"
+        if PUBLIC_DEMO
+        else "DataFix AI · Local workspace · v1.0"
     )
+
+    if PUBLIC_DEMO:
+
+        st.link_button(
+            "View Source Code",
+
+            "https://github.com/harshadahire77/DataFix-AI",
+
+            icon=":material/code:",
+
+            use_container_width=True
+        )
 
 
 # ==========================================
-# 14. PAGE ROUTING
+# 18. PAGE ROUTING
 # ==========================================
 
 page = st.session_state.df_page
@@ -1456,7 +1868,7 @@ draft = st.session_state.df_draft
 
 
 # ==========================================
-# 15. OVERVIEW DASHBOARD
+# 19. OVERVIEW DASHBOARD
 # ==========================================
 
 if page == "Overview":
@@ -1468,11 +1880,20 @@ if page == "Overview":
 
     hero(
         "AGENTIC DATA QUALITY PLATFORM",
+
         "Turn unreliable data into trusted data.",
+
         "Investigate data quality issues, review safe "
         "repair plans and verify the final dataset "
         "through an intelligent multi-agent workflow."
     )
+
+    if PUBLIC_DEMO:
+
+        st.caption(
+            "Public demo · Real repair workflow "
+            "· Synthetic data · Offline planning"
+        )
 
     c1, c2 = st.columns(2)
 
@@ -1480,8 +1901,11 @@ if page == "Overview":
 
         if st.button(
             "Open Dataset Workspace",
+
             icon=":material/database:",
+
             type="primary",
+
             use_container_width=True
         ):
 
@@ -1491,7 +1915,9 @@ if page == "Overview":
 
         if st.button(
             "Open Mission Control",
+
             icon=":material/account_tree:",
+
             use_container_width=True
         ):
 
@@ -1503,7 +1929,9 @@ if page == "Overview":
 
         active_rules = run["rules"]
 
-        profile = run["result"].get("profile")
+        profile = run["result"].get(
+            "profile"
+        )
 
         dataset_name = run["dataset_name"]
 
@@ -1537,11 +1965,15 @@ if page == "Overview":
 
         st.divider()
 
-        left, right = st.columns([1.3, 1])
+        left, right = st.columns(
+            [1.3, 1]
+        )
 
         with left:
 
-            st.subheader("Data quality analysis")
+            st.subheader(
+                "Data quality analysis"
+            )
 
             if profile is None:
 
@@ -1559,7 +1991,9 @@ if page == "Overview":
 
         with right:
 
-            st.subheader("Agent mission control")
+            st.subheader(
+                "Agent mission control"
+            )
 
             mission_control(run)
 
@@ -1571,7 +2005,15 @@ if page == "Overview":
 
     st.divider()
 
-    st.subheader("Investigation statistics")
+    st.subheader(
+        "Investigation statistics"
+    )
+
+    if PUBLIC_DEMO:
+
+        st.caption(
+            "Statistics for this browser session."
+        )
 
     try:
 
@@ -1579,9 +2021,13 @@ if page == "Overview":
 
         statistics_metrics(stats)
 
-        recent = get_recent_investigations(limit=5)
+        recent = get_recent_investigations(
+            limit=5
+        )
 
-        st.subheader("Recent investigations")
+        st.subheader(
+            "Recent investigations"
+        )
 
         if recent:
 
@@ -1597,7 +2043,9 @@ if page == "Overview":
 
             st.dataframe(
                 history_df[columns],
+
                 use_container_width=True,
+
                 hide_index=True
             )
 
@@ -1615,7 +2063,7 @@ if page == "Overview":
 
 
 # ==========================================
-# 16. DATASET WORKSPACE
+# 20. DATASET WORKSPACE
 # ==========================================
 
 elif page == "Datasets":
@@ -1643,12 +2091,15 @@ elif page == "Datasets":
 
         st.dataframe(
             run["original_df"].head(100),
+
             use_container_width=True,
+
             hide_index=True
         )
 
         if st.button(
             "Open Investigation",
+
             type="primary"
         ):
 
@@ -1664,23 +2115,54 @@ elif page == "Datasets":
 
     else:
 
-        st.subheader("Dataset source")
+        st.subheader(
+            "Dataset source"
+        )
 
-        left, right = st.columns([2, 1])
+        left, right = st.columns(
+            [2, 1]
+        )
 
         with left:
 
-            uploaded = st.file_uploader(
-                "Upload a CSV dataset",
-                type=["csv"],
-                help="Maximum file size: 10 MB"
-            )
+            if PUBLIC_DEMO:
+
+                uploaded = None
+
+                st.file_uploader(
+                    "Upload a CSV dataset",
+
+                    type=["csv"],
+
+                    disabled=True,
+
+                    help=(
+                        "Custom uploads are available "
+                        "in the local application."
+                    )
+                )
+
+                st.caption(
+                    "Public demo uses synthetic data only."
+                )
+
+            else:
+
+                uploaded = st.file_uploader(
+                    "Upload a CSV dataset",
+
+                    type=["csv"],
+
+                    help="Maximum file size: 10 MB"
+                )
 
             if uploaded is not None:
 
                 if st.button(
                     "Load Uploaded Dataset",
+
                     type="primary",
+
                     icon=":material/upload:"
                 ):
 
@@ -1715,7 +2197,9 @@ elif page == "Datasets":
 
             if st.button(
                 "Load Sample Dataset",
+
                 use_container_width=True,
+
                 icon=":material/description:"
             ):
 
@@ -1739,15 +2223,21 @@ elif page == "Datasets":
 
             st.divider()
 
-            st.subheader("Selected dataset")
+            st.subheader(
+                "Selected dataset"
+            )
 
-            st.text(draft["name"])
+            st.text(
+                draft["name"]
+            )
 
             df = draft["df"]
 
             dataset_metrics(df)
 
-            st.subheader("Dataset preview")
+            st.subheader(
+                "Dataset preview"
+            )
 
             st.caption(
                 "Showing the first 100 records."
@@ -1755,8 +2245,11 @@ elif page == "Datasets":
 
             st.dataframe(
                 df.head(100),
+
                 use_container_width=True,
+
                 hide_index=True,
+
                 height=310
             )
 
@@ -1766,7 +2259,10 @@ elif page == "Datasets":
 
             st.divider()
 
-            if st.session_state.df_mode == "online":
+            if (
+                not PUBLIC_DEMO
+                and st.session_state.df_mode == "online"
+            ):
 
                 st.warning(
                     "Online planning sends profile "
@@ -1778,6 +2274,7 @@ elif page == "Datasets":
                 online_confirmed = st.checkbox(
                     "I confirm this dataset is suitable "
                     "for external AI processing.",
+
                     key=f"consent_{draft['key']}"
                 )
 
@@ -1787,9 +2284,13 @@ elif page == "Datasets":
 
             if st.button(
                 "Start Data Quality Investigation",
+
                 type="primary",
+
                 icon=":material/play_arrow:",
+
                 use_container_width=True,
+
                 disabled=not online_confirmed
             ):
 
@@ -1803,7 +2304,7 @@ elif page == "Datasets":
 
 
 # ==========================================
-# 17. AI AGENT MISSION CONTROL
+# 21. AI AGENT MISSION CONTROL
 # ==========================================
 
 elif page == "AI Investigation":
@@ -1823,6 +2324,7 @@ elif page == "AI Investigation":
 
         if st.button(
             "Configure Dataset",
+
             type="primary"
         ):
 
@@ -1844,16 +2346,19 @@ elif page == "AI Investigation":
 
         c1.metric(
             "Requested mode",
+
             run["mode"].upper()
         )
 
         c2.metric(
             "Planning attempts",
+
             result.get("attempts", 0)
         )
 
         c3.metric(
             "Human approvals",
+
             sum(
                 item["approved"]
                 for item in run["approvals"]
@@ -1862,27 +2367,37 @@ elif page == "AI Investigation":
 
         st.write(
             "**Status:**",
+
             status_label(get_status(run))
         )
 
         st.write(
             "**Actual planner:**",
+
             planner_source(run)
         )
 
-        left, right = st.columns([1, 1.2])
+        left, right = st.columns(
+            [1, 1.2]
+        )
 
         with left:
 
-            st.subheader("Agent workflow")
+            st.subheader(
+                "Agent workflow"
+            )
 
             mission_control(run)
 
         with right:
 
-            st.subheader("Execution events")
+            st.subheader(
+                "Execution events"
+            )
 
-            logs = "\n".join(run["events"])
+            logs = "\n".join(
+                run["events"]
+            )
 
             st.html(f"""
                 <div class="df-terminal">
@@ -1895,7 +2410,9 @@ elif page == "AI Investigation":
                 "They are not live internal agent streams."
             )
 
-            st.subheader("Model attempt history")
+            st.subheader(
+                "Model attempt history"
+            )
 
             model_rows = []
 
@@ -1914,8 +2431,17 @@ elif page == "AI Investigation":
 
                 st.dataframe(
                     pd.DataFrame(model_rows),
+
                     use_container_width=True,
+
                     hide_index=True
+                )
+
+            elif PUBLIC_DEMO:
+
+                st.caption(
+                    "Public demo uses offline planning. "
+                    "No external AI calls are made."
                 )
 
             else:
@@ -1926,13 +2452,21 @@ elif page == "AI Investigation":
 
         if result.get("profile"):
 
-            with st.expander("Dataset quality profile"):
+            with st.expander(
+                "Dataset quality profile"
+            ):
 
-                st.json(result["profile"])
+                st.json(
+                    result["profile"]
+                )
 
-        with st.expander("Authorized quality rules"):
+        with st.expander(
+            "Authorized quality rules"
+        ):
 
-            st.json(run["rules"])
+            st.json(
+                run["rules"]
+            )
 
         if is_pending(run):
 
@@ -1942,8 +2476,11 @@ elif page == "AI Investigation":
 
             if st.button(
                 "Review Repair Plan",
+
                 type="primary",
+
                 icon=":material/rule:",
+
                 use_container_width=True
             ):
 
@@ -1953,8 +2490,11 @@ elif page == "AI Investigation":
 
             if st.button(
                 "Open Verification Report",
+
                 type="primary",
+
                 icon=":material/verified_user:",
+
                 use_container_width=True
             ):
 
@@ -1977,23 +2517,31 @@ elif page == "AI Investigation":
 
                 if result.get("error"):
 
-                    st.text(result["error"])
+                    st.text(
+                        result["error"]
+                    )
 
                 if result.get("feedback"):
 
-                    with st.expander("Workflow feedback"):
+                    with st.expander(
+                        "Workflow feedback"
+                    ):
 
-                        st.json(result["feedback"])
+                        st.json(
+                            result["feedback"]
+                        )
 
         if not is_pending(run):
 
-            if st.button("New Investigation"):
+            if st.button(
+                "New Investigation"
+            ):
 
                 new_investigation()
 
 
 # ==========================================
-# 18. REPAIR CENTER
+# 22. REPAIR CENTER
 # ==========================================
 
 elif page == "Repair Center":
@@ -2005,9 +2553,13 @@ elif page == "Repair Center":
 
     if run is None:
 
-        st.info("No repair plan available.")
+        st.info(
+            "No repair plan available."
+        )
 
-        if st.button("Configure Dataset"):
+        if st.button(
+            "Configure Dataset"
+        ):
 
             go_to("Datasets")
 
@@ -2017,17 +2569,21 @@ elif page == "Repair Center":
 
         if plan:
 
-            actions = plan.get("actions", [])
+            actions = plan.get(
+                "actions", []
+            )
 
             c1, c2, c3 = st.columns(3)
 
             c1.metric(
                 "Repair operations",
+
                 len(actions)
             )
 
             c2.metric(
                 "High priority",
+
                 sum(
                     action.get("priority") == "high"
                     for action in actions
@@ -2036,10 +2592,15 @@ elif page == "Repair Center":
 
             c3.metric(
                 "Unresolved issues",
-                len(plan.get("unresolved_issues", []))
+
+                len(
+                    plan.get("unresolved_issues", [])
+                )
             )
 
-            st.subheader("Proposed repair plan")
+            st.subheader(
+                "Proposed repair plan"
+            )
 
             st.text(
                 plan.get("summary", "")
@@ -2053,7 +2614,9 @@ elif page == "Repair Center":
 
                 st.dataframe(
                     pd.DataFrame(actions),
+
                     use_container_width=True,
+
                     hide_index=True
                 )
 
@@ -2069,13 +2632,19 @@ elif page == "Repair Center":
 
             if unresolved:
 
-                st.subheader("Issues for manual review")
+                st.subheader(
+                    "Issues for manual review"
+                )
 
                 for issue in unresolved:
 
-                    st.text(f"• {issue}")
+                    st.text(
+                        f"• {issue}"
+                    )
 
-            with st.expander("Full structured repair plan"):
+            with st.expander(
+                "Full structured repair plan"
+            ):
 
                 st.json(plan)
 
@@ -2087,12 +2656,16 @@ elif page == "Repair Center":
 
         if run["approvals"]:
 
-            with st.expander("Approval history"):
+            with st.expander(
+                "Approval history"
+            ):
 
                 approval_rows = [
                     {
                         "attempt": item["attempt"],
+
                         "approved": item["approved"],
+
                         "timestamp": item["timestamp"]
                     }
                     for item in run["approvals"]
@@ -2100,7 +2673,9 @@ elif page == "Repair Center":
 
                 st.dataframe(
                     pd.DataFrame(approval_rows),
+
                     use_container_width=True,
+
                     hide_index=True
                 )
 
@@ -2117,8 +2692,11 @@ elif page == "Repair Center":
 
                 if st.button(
                     "Approve & Execute Repair",
+
                     type="primary",
+
                     icon=":material/check_circle:",
+
                     use_container_width=True
                 ):
 
@@ -2144,7 +2722,9 @@ elif page == "Repair Center":
 
                 if st.button(
                     "Reject Repair Plan",
+
                     icon=":material/cancel:",
+
                     use_container_width=True
                 ):
 
@@ -2162,7 +2742,9 @@ elif page == "Repair Center":
                 "The approved repair plan was executed."
             )
 
-            if st.button("View Verification Report"):
+            if st.button(
+                "View Verification Report"
+            ):
 
                 go_to("Verification")
 
@@ -2174,7 +2756,7 @@ elif page == "Repair Center":
 
 
 # ==========================================
-# 19. VERIFICATION REPORTS
+# 23. VERIFICATION REPORTS
 # ==========================================
 
 elif page == "Verification":
@@ -2194,7 +2776,9 @@ elif page == "Verification":
 
         result = run["result"]
 
-        report = result.get("verification", {})
+        report = result.get(
+            "verification", {}
+        )
 
         if not report:
 
@@ -2211,9 +2795,13 @@ elif page == "Verification":
 
             for issue in report.get("issues", []):
 
-                st.text(f"• {issue}")
+                st.text(
+                    f"• {issue}"
+                )
 
-            with st.expander("Verification details"):
+            with st.expander(
+                "Verification details"
+            ):
 
                 st.json(report)
 
@@ -2241,18 +2829,21 @@ elif page == "Verification":
                     "rows_before",
                     "rows_after"
                 ),
+
                 (
                     c2,
                     "Duplicates",
                     "duplicates_before",
                     "duplicates_after"
                 ),
+
                 (
                     c3,
                     "Invalid numeric",
                     "invalid_numeric_before",
                     "invalid_numeric_after"
                 ),
+
                 (
                     c4,
                     "Negative values",
@@ -2263,18 +2854,27 @@ elif page == "Verification":
 
             for col, label, before_key, after_key in metrics:
 
-                before = report.get(before_key, 0)
+                before = report.get(
+                    before_key, 0
+                )
 
-                after = report.get(after_key, 0)
+                after = report.get(
+                    after_key, 0
+                )
 
                 col.metric(
                     label,
+
                     after,
+
                     delta=after - before,
+
                     delta_color="off"
                 )
 
-            st.subheader("Before vs. after")
+            st.subheader(
+                "Before vs. after"
+            )
 
             comparison_chart(report)
 
@@ -2288,20 +2888,34 @@ elif page == "Verification":
 
             with left:
 
-                st.subheader("Remaining missing values")
-
-                missing = report.get(
-                    "remaining_missing_values", {}
+                st.subheader(
+                    "Remaining missing values"
                 )
+
+                missing = {
+                    column: count
+
+                    for column, count in report.get(
+                        "remaining_missing_values", {}
+                    ).items()
+
+                    if count > 0
+                }
 
                 if missing:
 
                     st.dataframe(
                         pd.DataFrame(
                             list(missing.items()),
-                            columns=["Column", "Count"]
+
+                            columns=[
+                                "Column",
+                                "Count"
+                            ]
                         ),
+
                         hide_index=True,
+
                         use_container_width=True
                     )
 
@@ -2313,13 +2927,17 @@ elif page == "Verification":
 
             with right:
 
-                st.subheader("Potential outliers")
+                st.subheader(
+                    "Potential outliers"
+                )
 
                 outliers = {
                     column: count
+
                     for column, count in report.get(
                         "remaining_outliers", {}
                     ).items()
+
                     if count > 0
                 }
 
@@ -2328,9 +2946,15 @@ elif page == "Verification":
                     st.dataframe(
                         pd.DataFrame(
                             list(outliers.items()),
-                            columns=["Column", "Count"]
+
+                            columns=[
+                                "Column",
+                                "Count"
+                            ]
                         ),
+
                         hide_index=True,
+
                         use_container_width=True
                     )
 
@@ -2343,100 +2967,131 @@ elif page == "Verification":
 
             st.divider()
 
-            output_path = run["output_path"]
+            try:
 
-            if output_path.exists():
+                if PUBLIC_DEMO:
 
-                try:
-
-                    csv_bytes = output_path.read_bytes()
-
-                    cleaned_df = pd.read_csv(
-                        BytesIO(csv_bytes),
-                        dtype="string",
-                        keep_default_na=False,
-                        na_values=[""]
+                    csv_bytes = run.get(
+                        "csv_bytes"
                     )
 
-                    st.subheader("Dataset comparison")
+                    if csv_bytes is None:
 
-                    tab1, tab2 = st.tabs([
-                        "Original dataset",
-                        "Cleaned dataset"
-                    ])
-
-                    with tab1:
-
-                        st.dataframe(
-                            run["original_df"].head(100),
-                            use_container_width=True,
-                            hide_index=True,
-                            height=340
+                        raise OSError(
+                            "CSV export unavailable."
                         )
 
-                    with tab2:
+                else:
 
-                        st.dataframe(
-                            cleaned_df.head(100),
-                            use_container_width=True,
-                            hide_index=True,
-                            height=340
-                        )
-
-                    st.caption(
-                        "Downloaded CSV includes all records."
+                    csv_bytes = (
+                        run["output_path"].read_bytes()
                     )
 
-                    st.download_button(
-                        "Download Cleaned CSV",
-                        data=csv_bytes,
-                        file_name="cleaned_dataset.csv",
-                        mime="text/csv",
-                        type="primary",
-                        icon=":material/download:",
-                        use_container_width=True
+                cleaned_df = pd.read_csv(
+                    BytesIO(csv_bytes),
+
+                    dtype="string",
+
+                    keep_default_na=False,
+
+                    na_values=[""]
+                )
+
+                st.subheader(
+                    "Dataset comparison"
+                )
+
+                tab1, tab2 = st.tabs([
+                    "Original dataset",
+                    "Cleaned dataset"
+                ])
+
+                with tab1:
+
+                    st.dataframe(
+                        run["original_df"].head(100),
+
+                        use_container_width=True,
+
+                        hide_index=True,
+
+                        height=340
                     )
 
-                    st.caption(
-                        "Treat untrusted CSV content carefully "
-                        "when opening it in spreadsheet software."
+                with tab2:
+
+                    st.dataframe(
+                        cleaned_df.head(100),
+
+                        use_container_width=True,
+
+                        hide_index=True,
+
+                        height=340
                     )
 
-                except Exception:
+                st.caption(
+                    "Downloaded CSV includes all records."
+                )
 
-                    st.error(
-                        "Unable to read the cleaned CSV."
-                    )
+                st.download_button(
+                    "Download Cleaned CSV",
 
-            else:
+                    data=csv_bytes,
+
+                    file_name="cleaned_dataset.csv",
+
+                    mime="text/csv",
+
+                    type="primary",
+
+                    icon=":material/download:",
+
+                    use_container_width=True
+                )
+
+                st.caption(
+                    "Treat untrusted CSV content carefully "
+                    "when opening it in spreadsheet software."
+                )
+
+            except Exception:
 
                 st.error(
-                    "The exported CSV file is missing."
+                    "Unable to read the cleaned CSV."
                 )
 
             if result.get("execution_history"):
 
-                st.subheader("Executed repair operations")
+                st.subheader(
+                    "Executed repair operations"
+                )
 
                 st.dataframe(
                     pd.DataFrame(
                         result["execution_history"]
                     ),
+
                     use_container_width=True,
+
                     hide_index=True
                 )
 
-            with st.expander("Complete verification report"):
+            with st.expander(
+                "Complete verification report"
+            ):
 
                 st.json(report)
 
-            if st.button("Start New Investigation"):
+            if st.button(
+                "Start New Investigation"
+            ):
 
                 new_investigation()
 
 
 # ==========================================
-# 20. INVESTIGATION HISTORY
+# 24. INVESTIGATION HISTORY
 # ==========================================
 
 elif page == "History":
@@ -2445,6 +3100,14 @@ elif page == "History":
         "Investigation History",
         "Review previous data repairs and recorded outcomes."
     )
+
+    if PUBLIC_DEMO:
+
+        st.info(
+            "Public demo history is private to this "
+            "session and is not permanently stored. "
+            "The most recent 20 investigations are retained."
+        )
 
     try:
 
@@ -2470,6 +3133,7 @@ elif page == "History":
 
             selected_status = st.selectbox(
                 "Filter by status",
+
                 ["All"] + statuses
             )
 
@@ -2480,8 +3144,11 @@ elif page == "History":
                 filtered = filtered[
                     filtered["dataset_name"].str.contains(
                         search,
+
                         case=False,
+
                         regex=False,
+
                         na=False
                     )
                 ]
@@ -2492,7 +3159,9 @@ elif page == "History":
                     filtered["status"] == selected_status
                 ]
 
-            st.subheader("Investigation records")
+            st.subheader(
+                "Investigation records"
+            )
 
             visible_columns = [
                 "dataset_name",
@@ -2505,7 +3174,9 @@ elif page == "History":
 
             st.dataframe(
                 filtered[visible_columns],
+
                 hide_index=True,
+
                 use_container_width=True
             )
 
@@ -2514,13 +3185,16 @@ elif page == "History":
                 names = dict(
                     zip(
                         filtered["run_id"],
+
                         filtered["dataset_name"]
                     )
                 )
 
                 selected_run = st.selectbox(
                     "Inspect investigation",
+
                     options=filtered["run_id"].tolist(),
+
                     format_func=lambda rid: (
                         f"{names[rid]} · {rid[:8]}"
                     )
@@ -2532,7 +3206,9 @@ elif page == "History":
 
                 if investigation:
 
-                    st.subheader("Investigation details")
+                    st.subheader(
+                        "Investigation details"
+                    )
 
                     tabs = st.tabs([
                         "Repair plan",
@@ -2567,7 +3243,9 @@ elif page == "History":
 
                     with tabs[3]:
 
-                        st.json(investigation)
+                        st.json(
+                            investigation
+                        )
 
             else:
 
@@ -2589,7 +3267,7 @@ elif page == "History":
 
 
 # ==========================================
-# 21. WORKSPACE SETTINGS
+# 25. WORKSPACE SETTINGS
 # ==========================================
 
 elif page == "Settings":
@@ -2599,122 +3277,239 @@ elif page == "Settings":
         "Configure investigation behavior and inspect AI settings."
     )
 
-    st.subheader("Workflow preferences")
+    st.subheader(
+        "Workflow preferences"
+    )
 
     st.write(
         "**Operating mode:**",
+
         st.session_state.df_mode.upper()
     )
 
-    st.caption(
-        "Change the operating mode from the sidebar."
-    )
+    if PUBLIC_DEMO:
 
-    st.session_state.df_max_attempts = st.slider(
-        "Maximum planning attempts",
-        min_value=1,
-        max_value=3,
-        value=st.session_state.df_max_attempts,
-        help="Applies to the next investigation."
-    )
-
-    st.divider()
-
-    st.subheader("Gemini configuration")
-
-    try:
-
-        candidates = get_model_candidates()
-
-        for index, model in enumerate(candidates):
-
-            agent_card(
-                "Primary model"
-                if index == 0
-                else f"Fallback model {index}",
-                model,
-                "CONFIGURED"
-            )
-
-    except Exception:
-
-        st.warning(
-            "No Gemini model configuration available."
+        st.caption(
+            "Public demo uses offline planning only."
         )
 
-    st.write(
-        "**Automatic offline fallback:**",
-        "Enabled"
-        if allow_offline_fallback()
-        else "Disabled"
-    )
+        st.slider(
+            "Maximum planning attempts",
 
-    st.caption(
-        "Configured models are not necessarily available. "
-        "Edit .env to change configuration and "
-        "restart the Streamlit server."
-    )
+            min_value=1,
+
+            max_value=3,
+
+            value=1,
+
+            disabled=True
+        )
+
+    else:
+
+        st.caption(
+            "Change the operating mode from the sidebar."
+        )
+
+        st.session_state.df_max_attempts = st.slider(
+            "Maximum planning attempts",
+
+            min_value=1,
+
+            max_value=3,
+
+            value=st.session_state.df_max_attempts,
+
+            help="Applies to the next investigation."
+        )
 
     st.divider()
 
-    st.subheader("Storage and privacy")
-
-    st.write("Database: SQLite")
-
-    st.write("Storage: Local filesystem")
-
-    st.write(
-        "Checkpointing: In-memory LangGraph state"
+    st.subheader(
+        "Gemini configuration"
     )
 
-    st.warning(
-        "This workspace is intended for local, "
-        "single-user development. Do not expose it "
-        "publicly with private datasets."
-    )
+    if PUBLIC_DEMO:
+
+        agent_card(
+            "Gemini AI",
+
+            "Available in the full local application.",
+
+            "DISABLED"
+        )
+
+        st.caption(
+            "Public demo does not require API credentials."
+        )
+
+        st.write(
+            "**Planner:** Offline rule-based planning"
+        )
+
+    else:
+
+        try:
+
+            candidates = get_model_candidates()
+
+            for index, model in enumerate(candidates):
+
+                agent_card(
+                    "Primary model"
+                    if index == 0
+                    else f"Fallback model {index}",
+
+                    model,
+
+                    "CONFIGURED"
+                )
+
+        except Exception:
+
+            st.warning(
+                "No Gemini model configuration available."
+            )
+
+        st.write(
+            "**Automatic offline fallback:**",
+
+            "Enabled"
+            if allow_offline_fallback()
+            else "Disabled"
+        )
+
+        st.caption(
+            "Configured models are not necessarily available. "
+            "Edit .env to change configuration and "
+            "restart the Streamlit server."
+        )
 
     st.divider()
 
-    st.subheader("About DataFix AI")
+    st.subheader(
+        "Storage and privacy"
+    )
 
-    st.html(f"""
-        <div class="df-brand">
+    if PUBLIC_DEMO:
 
-            <img
-                src="data:image/svg+xml;base64,{LOGO_BASE64}"
-                class="df-brand-logo"
-                alt="DataFix AI Logo"
-            />
+        st.write(
+            "Database: Session memory"
+        )
 
-            <div>
+        st.write(
+            "Storage: Temporary files and session CSV bytes"
+        )
 
-                <div class="df-brand-title">
-                    DataFix AI
-                </div>
+        st.write(
+            "Checkpointing: In-memory LangGraph state"
+        )
 
-                <div class="df-brand-subtitle">
-                    VERSION 1.0
-                </div>
+        st.write(
+            "Dataset source: Synthetic sample only"
+        )
 
-            </div>
+        st.success(
+            "No API credentials or private dataset "
+            "uploads are required."
+        )
 
-        </div>
-    """)
+        if st.button(
+            "Clear Session History",
+
+            icon=":material/delete:"
+        ):
+
+            st.session_state.demo_history = []
+
+            st.rerun()
+
+    else:
+
+        st.write(
+            "Database: SQLite"
+        )
+
+        st.write(
+            "Storage: Local filesystem"
+        )
+
+        st.write(
+            "Checkpointing: In-memory LangGraph state"
+        )
+
+        st.warning(
+            "This workspace is intended for local, "
+            "single-user development. Do not expose it "
+            "publicly with private datasets."
+        )
+
+    st.divider()
+
+    st.subheader(
+        "About DataFix AI"
+    )
+
+    brand_block(
+        "VERSION 1.0"
+    )
 
     st.write(
-        "An agentic data quality investigation "
-        "and repair system combining Gemini, "
-        "LangChain, LangGraph, Pandas, SQLite, "
-        "Streamlit and Plotly."
+        "An independently developed agentic data "
+        "quality investigation and repair system."
     )
 
     st.caption(
-        "Investigate · Repair · Verify"
+        "Individual Project · Investigate · Repair · Verify"
+    )
+
+    st.subheader(
+        "Technology stack"
+    )
+
+    technologies = [
+        "Python",
+        "Pandas",
+        "Google Gemini",
+        "LangChain",
+        "LangGraph",
+        "SQLite",
+        "Streamlit",
+        "Plotly"
+    ]
+
+    columns = st.columns(4)
+
+    for index, technology in enumerate(technologies):
+
+        with columns[index % 4]:
+
+            with st.container(border=True):
+
+                st.write(
+                    f"**{technology}**"
+                )
+
+    if PUBLIC_DEMO:
+
+        st.caption(
+            "Gemini and SQLite are features of the "
+            "full local application."
+        )
+
+    st.link_button(
+        "View GitHub Repository",
+
+        "https://github.com/harshadahire77/DataFix-AI",
+
+        icon=":material/code:",
+
+        use_container_width=True
     )
 
 
 # ==========================================
-# 22. GLOBAL STATUS
+# 26. GLOBAL STATUS
 # ==========================================
 
 if run and run.get("memory_error"):
@@ -2727,6 +3522,7 @@ if run and run.get("memory_error"):
 
         if st.button(
             "Retry Saving Investigation",
+
             key="retry_memory_save"
         ):
 
@@ -2736,7 +3532,7 @@ if run and run.get("memory_error"):
 
 
 # ==========================================
-# 23. FOOTER
+# 27. FOOTER
 # ==========================================
 
 footer()
