@@ -1,10 +1,111 @@
+# ==========================================
+# DataFix AI - Git Ignore Configuration
+# ==========================================
+
+# Environment variables and API secrets
+.env
+.env.*
+!.env.example
+
+# Virtual environments
 venv/
 .venv/
-.env
+env/
+ENV/
+
+# Python cache and compiled files
 __pycache__/
-*.pyc
-*.db
+*.py[cod]
+*$py.class
+
+# Python packages and build artifacts
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+pip-wheel-metadata/
+
+# Testing and coverage
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.tox/
+.nox/
+
+# Python development tools
+.mypy_cache/
+.ruff_cache/
+.pytype/
+.pyre/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# SQLite databases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# LangGraph local state
+.langgraph_api/
+.langgraph/
+
+# Streamlit secrets
 .streamlit/secrets.toml
+
+# Generated datasets
 data/output/*
 !data/output/.gitkeep
+
+# Private uploaded datasets
+data/uploads/*
+!data/uploads/.gitkeep
+
+# Generated reports
+reports/output/
+
+# Application logs
+logs/
+*.log
+
+# Temporary files
+temp/
+tmp/
+*.tmp
+*.bak
+
+# VS Code
+.vscode/
+
+# PyCharm and IntelliJ
+.idea/
+
+# Windows system files
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# macOS system files
+.DS_Store
+
+# Linux temporary files
+*~
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ==========================================
+# End of Git Ignore Configuration
+# ==========================================

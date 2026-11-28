@@ -1,0 +1,11 @@
+id,name,age,salary,city
+1,Rahul,25,45000,Pune
+2,Priya,,50000,Mumbai
+3,Amit,-5,60000,pune
+4,Sneha,28,,MUMBAI
+1,Rahul,25,45000,Pune
+5,Neha,30,99999999,Delhi
+6,Rohit,unknown,35000,delhi
+7,Anjali,27,40000,Pune
+8,Karan,32,55000,Mumbai
+9,Pooja,26,48000,PUNE
