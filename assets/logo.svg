@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 120 120">
+
+    <defs>
+        <linearGradient id="brand"
+                        x1="0%" y1="0%"
+                        x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#818CF8"/>
+            <stop offset="100%" stop-color="#4338CA"/>
+        </linearGradient>
+    </defs>
+
+    <rect x="3" y="3"
+          width="114" height="114"
+          rx="28"
+          fill="url(#brand)"/>
+
+    <g fill="none"
+       stroke="#FFFFFF"
+       stroke-width="5"
+       stroke-linecap="round">
+
+        <ellipse cx="56" cy="34"
+                 rx="28" ry="12"/>
+
+        <path d="M28 34 V78
+                 C28 96 84 96 84 78
+                 V34"/>
+
+        <path d="M28 49
+                 C28 65 84 65 84 49"/>
+
+        <path d="M28 64
+                 C28 80 84 80 84 64"/>
+    </g>
+
+    <circle cx="87" cy="82" r="22"
+            fill="#101725"/>
+
+    <circle cx="87" cy="82" r="18"
+            fill="#2DD4BF"/>
+
+    <path d="M78 82 L84 88 L97 75"
+          fill="none"
+          stroke="#101725"
+          stroke-width="5"
+          stroke-linecap="round"
+          stroke-linejoin="round"/>
+
+</svg>

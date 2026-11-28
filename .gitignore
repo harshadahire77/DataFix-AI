@@ -1,10 +1,180 @@
+# ==========================================
+# DataFix AI - Git Ignore Configuration
+# ==========================================
+
+
+# ==========================================
+# 1. Python Cache and Compiled Files
+# ==========================================
+
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+
+
+# ==========================================
+# 2. Virtual Environments
+# ==========================================
+
 venv/
 .venv/
+env/
+ENV/
+virtualenv/
+.python-version
+
+
+# ==========================================
+# 3. Environment Variables and API Secrets
+# ==========================================
+
 .env
-__pycache__/
-*.pyc
-*.db
-.pytest_cache/
+.env.*
+!.env.example
+
+*.pem
+*.key
+credentials.json
+service_account.json
+service-account.json
+secrets.json
+
 .streamlit/secrets.toml
+
+
+# ==========================================
+# 4. Testing and Code Coverage
+# ==========================================
+
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+coverage.json
+.tox/
+.nox/
+.hypothesis/
+test-results/
+.pyre/
+.mypy_cache/
+.ruff_cache/
+
+
+# ==========================================
+# 5. SQLite Database Files
+# ==========================================
+
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+
+# ==========================================
+# 6. Generated and Uploaded Datasets
+# ==========================================
+
 data/output/*
 !data/output/.gitkeep
+
+data/uploads/*
+!data/uploads/.gitkeep
+
+data/private/
+data/temp/
+data/processed/
+data/raw/
+
+cleaned_*.csv
+
+
+# ==========================================
+# 7. Logs and Temporary Files
+# ==========================================
+
+*.log
+logs/
+temp/
+tmp/
+*.tmp
+*.bak
+*.swp
+*.swo
+*.old
+
+
+# ==========================================
+# 8. Python Build and Distribution
+# ==========================================
+
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+pip-wheel-metadata/
+pip-log.txt
+
+
+# ==========================================
+# 9. IDE and Editor Configuration
+# ==========================================
+
+.vscode/
+.idea/
+*.code-workspace
+.history/
+
+
+# ==========================================
+# 10. Operating System Files
+# ==========================================
+
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+
+# ==========================================
+# 11. Jupyter Notebook Checkpoints
+# ==========================================
+
+.ipynb_checkpoints/
+
+
+# ==========================================
+# 12. Streamlit Configuration
+# ==========================================
+
+.streamlit/cache/
+!.streamlit/config.toml
+
+
+# ==========================================
+# 13. AI and Model Cache
+# ==========================================
+
+.cache/
+models/
+model_cache/
+.langchain/
+.langgraph/
+
+
+# ==========================================
+# End of DataFix AI Git Ignore
+# ==========================================
