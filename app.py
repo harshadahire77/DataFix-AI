@@ -1,4 +1,6 @@
 import time
+import hashlib
+
 from pathlib import Path
 from uuid import uuid4
 from datetime import datetime, timezone
@@ -9,6 +11,11 @@ import streamlit as st
 from langgraph.types import Command
 
 from workflow.graph import build_graph
+
+from tools.rule_tools import (
+    detect_columns,
+    build_rules
+)
 
 from database.memory import (
     initialize_database,
@@ -39,31 +46,12 @@ initialize_database()
 # ==========================================
 
 if "run" not in st.session_state:
+
     st.session_state.run = None
 
 
 # ==========================================
-# Data Quality Rules
-# ==========================================
-
-DEFAULT_RULES = {
-    "age": {
-        "numeric": True,
-        "non_negative": True,
-        "allow_imputation": False
-    },
-    "salary": {
-        "numeric": True,
-        "allow_imputation": False
-    },
-    "city": {
-        "normalize_text": True
-    }
-}
-
-
-# ==========================================
-# Save Final Investigation
+# Save Investigation
 # ==========================================
 
 def finalize_run():
@@ -73,14 +61,14 @@ def finalize_run():
     result = run["result"]
 
     if result.get("__interrupt__"):
+
         return
 
     if run.get("saved"):
+
         return
 
-    duration = (
-        time.perf_counter() - run["start_time"]
-    )
+    duration = time.perf_counter() - run["start_time"]
 
     try:
 
@@ -101,10 +89,10 @@ def finalize_run():
 
 
 # ==========================================
-# Start Workflow
+# Start Investigation
 # ==========================================
 
-def start_workflow(df, dataset_name, mode):
+def start_workflow(df, dataset_name, mode, rules):
 
     run_id = uuid4().hex
 
@@ -114,12 +102,6 @@ def start_workflow(df, dataset_name, mode):
         / "output"
         / f"cleaned_{run_id}.csv"
     )
-
-    rules = {
-        column: rule
-        for column, rule in DEFAULT_RULES.items()
-        if column in df.columns
-    }
 
     graph = build_graph(
         df,
@@ -145,6 +127,7 @@ def start_workflow(df, dataset_name, mode):
         "run_id": run_id,
         "dataset_name": dataset_name,
         "mode": mode,
+        "rules": rules,
         "original_df": df.copy(),
         "graph": graph,
         "config": config,
@@ -166,6 +149,7 @@ def start_workflow(df, dataset_name, mode):
     except Exception as error:
 
         run["result"] = {
+            **initial_state,
             "status": "workflow_error",
             "error": type(error).__name__
         }
@@ -174,7 +158,7 @@ def start_workflow(df, dataset_name, mode):
 
 
 # ==========================================
-# Resume Workflow After Approval
+# Resume Investigation
 # ==========================================
 
 def resume_workflow(approved):
@@ -201,7 +185,12 @@ def resume_workflow(approved):
 
     except Exception as error:
 
+        previous_result = dict(run["result"])
+
+        previous_result.pop("__interrupt__", None)
+
         run["result"] = {
+            **previous_result,
             "status": "workflow_error",
             "error": type(error).__name__
         }
@@ -210,7 +199,198 @@ def resume_workflow(approved):
 
 
 # ==========================================
-# Display Verification Metrics
+# Display Dataset Metrics
+# ==========================================
+
+def display_dataset_metrics(df):
+
+    col1, col2, col3, col4 = st.columns(4)
+
+    col1.metric(
+        "Total Records",
+        len(df)
+    )
+
+    col2.metric(
+        "Total Columns",
+        len(df.columns)
+    )
+
+    col3.metric(
+        "Missing Values",
+        int(df.isna().sum().sum())
+    )
+
+    col4.metric(
+        "Duplicate Records",
+        int(df.duplicated().sum())
+    )
+
+
+# ==========================================
+# Dynamic Rule Configuration
+# ==========================================
+
+def configure_rules(df, is_sample, dataset_key):
+
+    st.subheader("Configure Data Quality Rules")
+
+    detected = detect_columns(df)
+
+    eligible_columns = [
+        column
+        for column in df.columns
+        if column not in detected["protected_columns"]
+        and column not in detected["empty_columns"]
+    ]
+
+    with st.expander(
+        "Automatic Column Detection",
+        expanded=True
+    ):
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Numeric Candidates",
+            len(detected["numeric_columns"])
+        )
+
+        col2.metric(
+            "Text Candidates",
+            len(detected["text_columns"])
+        )
+
+        col3.metric(
+            "Protected Columns",
+            len(detected["protected_columns"])
+        )
+
+        st.write(
+            "Suggested numeric columns:",
+            detected["numeric_columns"]
+        )
+
+        st.write(
+            "Suggested text columns:",
+            detected["text_columns"]
+        )
+
+        st.write(
+            "Protected columns:",
+            detected["protected_columns"]
+        )
+
+        st.write(
+            "Empty columns:",
+            detected["empty_columns"]
+        )
+
+    st.caption(
+        "Automatic detection provides suggestions. "
+        "Select only rules appropriate for your dataset."
+    )
+
+    numeric_columns = st.multiselect(
+        "Select Numeric Columns",
+        options=eligible_columns,
+        default=[
+            col for col in ["age", "salary"]
+            if is_sample and col in eligible_columns
+        ],
+        key=f"numeric_{dataset_key}",
+        help="Invalid numeric values become missing."
+    )
+
+    non_negative_columns = st.multiselect(
+        "Columns That Cannot Contain Negative Values",
+        options=numeric_columns,
+        default=[
+            col for col in ["age"]
+            if is_sample and col in numeric_columns
+        ],
+        key=f"negative_{dataset_key}_{tuple(numeric_columns)}",
+        help="Select only columns where negatives are invalid."
+    )
+
+    text_options = [
+        col for col in eligible_columns
+        if col not in numeric_columns
+    ]
+
+    text_columns = st.multiselect(
+        "Select Text Normalization Columns",
+        options=text_options,
+        default=[
+            col for col in ["city"]
+            if is_sample and col in text_options
+        ],
+        key=f"text_{dataset_key}_{tuple(numeric_columns)}",
+        help=(
+            "Trim whitespace and convert to title case. "
+            "Do not select acronyms or case-sensitive fields."
+        )
+    )
+
+    rules = build_rules(
+        numeric_columns,
+        non_negative_columns,
+        text_columns
+    )
+
+    st.info(
+        "Missing values will not be automatically filled. "
+        "Potential outliers require manual review. "
+        "Exact duplicate removal may be proposed."
+    )
+
+    with st.expander("Generated Data Quality Rules"):
+
+        st.json(rules)
+
+    return rules
+
+
+# ==========================================
+# Display Repair Plan
+# ==========================================
+
+def display_plan(plan):
+
+    st.subheader("Proposed Repair Plan")
+
+    st.write(
+        plan.get("summary", "")
+    )
+
+    actions = plan.get("actions", [])
+
+    if actions:
+
+        st.dataframe(
+            pd.DataFrame(actions),
+            use_container_width=True
+        )
+
+    else:
+
+        st.info(
+            "No repair operations recommended."
+        )
+
+    unresolved = plan.get("unresolved_issues", [])
+
+    if unresolved:
+
+        st.subheader("Issues for Manual Review")
+
+        for issue in unresolved:
+
+            st.write(f"- {issue}")
+
+
+# ==========================================
+# Display Verification Results
 # ==========================================
 
 def display_verification(report):
@@ -234,7 +414,7 @@ def display_verification(report):
         ),
         (
             col3,
-            "Invalid Numeric Values",
+            "Invalid Numeric",
             "invalid_numeric_before",
             "invalid_numeric_after"
         ),
@@ -281,17 +461,72 @@ def display_verification(report):
     st.bar_chart(comparison)
 
     st.info(
-        "Invalid values may become missing values "
-        "during cleaning. Missing information and "
-        "statistical outliers require manual review."
+        "Invalid values may become missing values. "
+        "Unknown information is preserved for manual review."
     )
 
+    st.subheader("Remaining Data Quality Issues")
+
+    missing = report.get(
+        "remaining_missing_values", {}
+    )
+
+    outliers = {
+        column: count
+        for column, count in report.get(
+            "remaining_outliers", {}
+        ).items()
+        if count > 0
+    }
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        st.write("Remaining Missing Values")
+
+        if missing:
+
+            st.dataframe(
+                pd.DataFrame(
+                    list(missing.items()),
+                    columns=["Column", "Count"]
+                ),
+                use_container_width=True
+            )
+
+        else:
+
+            st.success("No missing values detected.")
+
+    with col2:
+
+        st.write("Potential Outliers")
+
+        if outliers:
+
+            st.dataframe(
+                pd.DataFrame(
+                    list(outliers.items()),
+                    columns=["Column", "Count"]
+                ),
+                use_container_width=True
+            )
+
+        else:
+
+            st.success(
+                "No potential outliers detected "
+                "in configured numeric columns."
+            )
+
     with st.expander("Full Verification Report"):
+
         st.json(report)
 
 
 # ==========================================
-# Sidebar
+# Sidebar Navigation
 # ==========================================
 
 with st.sidebar:
@@ -313,16 +548,22 @@ with st.sidebar:
 
     st.divider()
 
-    st.write("Technology Stack")
+    st.subheader("Technology Stack")
 
     st.caption(
         "Python · Pandas · Gemini · LangGraph "
         "· SQLite · Streamlit"
     )
 
+    st.divider()
+
+    st.caption(
+        "DataFix AI | Version 1.0"
+    )
+
 
 # ==========================================
-# Dashboard Page
+# Dashboard
 # ==========================================
 
 if page == "Dashboard":
@@ -336,9 +577,9 @@ if page == "Dashboard":
 
     run = st.session_state.run
 
-    # --------------------------------------
-    # Dataset Selection
-    # --------------------------------------
+    # ======================================
+    # New Investigation
+    # ======================================
 
     if run is None:
 
@@ -351,16 +592,15 @@ if page == "Dashboard":
         if mode == "offline":
 
             st.info(
-                "Offline mode uses deterministic "
-                "rules. No Gemini API is required."
+                "Offline mode uses deterministic rules. "
+                "No Gemini API is required."
             )
 
         else:
 
             st.warning(
-                "Online mode sends the data quality "
-                "profile to Gemini. Use non-sensitive "
-                "demo data only."
+                "Online mode sends data quality profiles "
+                "to Gemini. Use non-sensitive demo data only."
             )
 
         source = st.radio(
@@ -377,14 +617,18 @@ if page == "Dashboard":
 
                 dataset_name = "sample.csv"
 
-                df = pd.read_csv(
-                    ROOT / "data" / "sample.csv"
-                )
+                sample_path = ROOT / "data" / "sample.csv"
+
+                dataset_key = hashlib.sha256(
+                    sample_path.read_bytes()
+                ).hexdigest()[:12]
+
+                df = pd.read_csv(sample_path)
 
             else:
 
                 uploaded_file = st.file_uploader(
-                    "Upload your CSV dataset",
+                    "Upload CSV Dataset",
                     type=["csv"]
                 )
 
@@ -400,7 +644,16 @@ if page == "Dashboard":
 
                         dataset_name = uploaded_file.name
 
-                        df = pd.read_csv(uploaded_file)
+                        dataset_key = hashlib.sha256(
+                            uploaded_file.getvalue()
+                        ).hexdigest()[:12]
+
+                        df = pd.read_csv(
+                            uploaded_file,
+                            dtype="string",
+                            keep_default_na=False,
+                            na_values=[""]
+                        )
 
         except Exception:
 
@@ -418,68 +671,52 @@ if page == "Dashboard":
 
             st.subheader("Dataset Preview")
 
+            st.caption(
+                f"Dataset: {dataset_name}"
+            )
+
             st.dataframe(
                 df.head(100),
                 use_container_width=True
             )
 
-            col1, col2, col3, col4 = st.columns(4)
+            display_dataset_metrics(df)
 
-            col1.metric("Records", len(df))
+            st.divider()
 
-            col2.metric("Columns", len(df.columns))
-
-            col3.metric(
-                "Missing Values",
-                int(df.isna().sum().sum())
+            rules = configure_rules(
+                df,
+                is_sample=source == "Sample Dataset",
+                dataset_key=dataset_key
             )
-
-            col4.metric(
-                "Duplicates",
-                int(df.duplicated().sum())
-            )
-
-            applicable_rules = {
-                col: rule
-                for col, rule in DEFAULT_RULES.items()
-                if col in df.columns
-            }
-
-            with st.expander("Applied Quality Rules"):
-
-                st.json(applicable_rules)
-
-                st.caption(
-                    "Other columns are profiled, but "
-                    "column-specific repair rules "
-                    "are not enabled for them."
-                )
 
             st.caption(
-                "Investigation reports and cleaned "
-                "files are stored locally."
+                "Investigation history and cleaned "
+                "datasets are stored locally."
             )
 
             if st.button(
                 "Start Investigation",
-                type="primary"
+                type="primary",
+                use_container_width=True
             ):
 
                 with st.spinner(
-                    "Analyzing dataset..."
+                    "Analyzing dataset and generating repair plan..."
                 ):
 
                     start_workflow(
                         df,
                         dataset_name,
-                        mode
+                        mode,
+                        rules
                     )
 
                 st.rerun()
 
-    # --------------------------------------
+    # ======================================
     # Active Investigation
-    # --------------------------------------
+    # ======================================
 
     else:
 
@@ -487,6 +724,10 @@ if page == "Dashboard":
 
         st.caption(
             f"Run ID: {run['run_id']}"
+        )
+
+        st.write(
+            "Dataset:", run["dataset_name"]
         )
 
         col1, col2, col3 = st.columns(3)
@@ -506,15 +747,19 @@ if page == "Dashboard":
             result.get("status", "unknown")
         )
 
+        with st.expander("Selected Quality Rules"):
+
+            st.json(run["rules"])
+
         if result.get("profile"):
 
             with st.expander("Data Quality Profile"):
 
                 st.json(result["profile"])
 
-        # ----------------------------------
+        # ==================================
         # Human Approval
-        # ----------------------------------
+        # ==================================
 
         if result.get("__interrupt__"):
 
@@ -522,37 +767,12 @@ if page == "Dashboard":
 
             plan = pause["plan"]
 
-            st.subheader("Proposed Repair Plan")
-
             st.warning(
                 "Human approval is required "
-                "before modifying the dataset."
+                "before executing repairs."
             )
 
-            st.write(plan["summary"])
-
-            actions = plan.get("actions", [])
-
-            if actions:
-
-                st.dataframe(
-                    pd.DataFrame(actions),
-                    use_container_width=True
-                )
-
-            else:
-
-                st.info(
-                    "No repair operations recommended."
-                )
-
-            if plan.get("unresolved_issues"):
-
-                st.subheader("Issues for Manual Review")
-
-                for issue in plan["unresolved_issues"]:
-
-                    st.write(f"- {issue}")
+            display_plan(plan)
 
             col1, col2 = st.columns(2)
 
@@ -583,9 +803,9 @@ if page == "Dashboard":
 
                     st.rerun()
 
-        # ----------------------------------
+        # ==================================
         # Successful Investigation
-        # ----------------------------------
+        # ==================================
 
         elif result["status"] == "completed":
 
@@ -610,46 +830,69 @@ if page == "Dashboard":
                     use_container_width=True
                 )
 
-            st.subheader("Cleaned Dataset")
-
-            output_path = Path(result["output_path"])
+            output_path = Path(
+                result["output_path"]
+            )
 
             if output_path.exists():
 
-                cleaned_df = pd.read_csv(output_path)
-
-                st.dataframe(
-                    cleaned_df,
-                    use_container_width=True
+                cleaned_df = pd.read_csv(
+                    output_path,
+                    dtype="string",
+                    keep_default_na=False,
+                    na_values=[""]
                 )
+
+                st.subheader("Dataset Comparison")
+
+                before_tab, after_tab = st.tabs([
+                    "Original Dataset",
+                    "Cleaned Dataset"
+                ])
+
+                with before_tab:
+
+                    st.dataframe(
+                        run["original_df"].head(100),
+                        use_container_width=True
+                    )
+
+                with after_tab:
+
+                    st.dataframe(
+                        cleaned_df.head(100),
+                        use_container_width=True
+                    )
 
                 st.download_button(
                     label="Download Cleaned CSV",
                     data=output_path.read_bytes(),
-                    file_name="cleaned_dataset.csv",
-                    mime="text/csv"
+                    file_name=f"cleaned_{run['dataset_name']}",
+                    mime="text/csv",
+                    type="primary",
+                    use_container_width=True
                 )
 
             else:
 
                 st.error(
-                    "Exported file could not be found."
+                    "Exported dataset could not be found."
                 )
 
-        # ----------------------------------
+        # ==================================
         # Cancelled Investigation
-        # ----------------------------------
+        # ==================================
 
         elif result["status"] == "cancelled":
 
             st.warning(
                 "Repair cancelled by the user. "
-                "The original dataset is unchanged."
+                "Original dataset remains unchanged."
             )
 
-        # ----------------------------------
+        # ==================================
         # Failed Investigation
-        # ----------------------------------
+        # ==================================
 
         else:
 
@@ -662,6 +905,13 @@ if page == "Dashboard":
                 result.get("status")
             )
 
+            if result.get("error"):
+
+                st.write(
+                    "Error:",
+                    result["error"]
+                )
+
             if result.get("feedback"):
 
                 st.json(result["feedback"])
@@ -669,22 +919,20 @@ if page == "Dashboard":
             if run["mode"] == "online":
 
                 st.info(
-                    "If Gemini is unavailable, "
-                    "start another investigation "
-                    "using offline mode."
+                    "If Gemini is unavailable, start "
+                    "another investigation in offline mode."
                 )
 
-        # ----------------------------------
-        # Start New Investigation
-        # ----------------------------------
+        # ==================================
+        # Reset Investigation
+        # ==================================
 
         if not result.get("__interrupt__"):
 
             if run.get("memory_error"):
 
                 st.warning(
-                    "Investigation history could not "
-                    "be saved."
+                    "Investigation history could not be saved."
                 )
 
             st.divider()
@@ -697,7 +945,7 @@ if page == "Dashboard":
 
 
 # ==========================================
-# Investigation History Page
+# Investigation History
 # ==========================================
 
 elif page == "Investigation History":
@@ -728,7 +976,9 @@ elif page == "Investigation History":
         stats["failed_runs"]
     )
 
-    history = get_recent_investigations(limit=100)
+    history = get_recent_investigations(
+        limit=100
+    )
 
     if history:
 
@@ -739,7 +989,10 @@ elif page == "Investigation History":
 
         selected_run = st.selectbox(
             "Select Investigation",
-            [run["run_id"] for run in history]
+            options=[
+                run["run_id"]
+                for run in history
+            ]
         )
 
         investigation = get_investigation(
@@ -768,21 +1021,24 @@ elif page == "About":
     st.title("About DataFix AI")
 
     st.markdown("""
-    ### Autonomous Data Quality System
+    ## Autonomous Data Quality System
 
-    DataFix AI investigates and repairs
-    structured datasets using an agentic workflow.
+    DataFix AI is an agentic data investigation
+    and repair platform.
 
-    ### Core Components
+    ### Features
 
-    - Data Profiling Agent
-    - AI Planning Agent
-    - Offline Planning Engine
-    - Human-in-the-loop Approval
-    - Repair Agent
-    - Verification Agent
-    - LangGraph Orchestration
-    - SQLite Investigation Memory
+    - Dynamic CSV upload
+    - Automatic column detection
+    - Custom data quality rules
+    - AI-generated repair planning
+    - Offline rule-based planning
+    - Human-in-the-loop approval
+    - Automated repair execution
+    - Dataset verification
+    - Before-and-after comparison
+    - Persistent investigation history
+    - Cleaned CSV downloads
 
     ### Technology Stack
 

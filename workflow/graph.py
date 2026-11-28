@@ -22,10 +22,10 @@ def build_graph(original_df, output_path):
     cleaned_df = None
 
     # ==========================================
-    # 1. Profiler Node
+    # Profiler Node
     # ==========================================
 
-    def profiler_node(state: DataFixState):
+    def profiler_node(state):
 
         print("\n[Graph] Profiling dataset")
 
@@ -40,10 +40,10 @@ def build_graph(original_df, output_path):
         }
 
     # ==========================================
-    # 2. Planner Node
+    # Planner Node
     # ==========================================
 
-    def planner_node(state: DataFixState):
+    def planner_node(state):
 
         attempts = state.get("attempts", 0) + 1
 
@@ -75,7 +75,7 @@ def build_graph(original_df, output_path):
                 "attempts": attempts,
                 "approved": False,
                 "status": "planning_error",
-                "error": str(error)
+                "error": type(error).__name__
             }
 
         try:
@@ -108,10 +108,10 @@ def build_graph(original_df, output_path):
         }
 
     # ==========================================
-    # 3. Human Approval Node
+    # Human Approval Node
     # ==========================================
 
-    def approval_node(state: DataFixState):
+    def approval_node(state):
 
         approved = interrupt({
             "message": "Approve the proposed repair plan?",
@@ -130,10 +130,10 @@ def build_graph(original_df, output_path):
         }
 
     # ==========================================
-    # 4. Repair Node
+    # Repair Node
     # ==========================================
 
-    def repair_node(state: DataFixState):
+    def repair_node(state):
 
         nonlocal cleaned_df
 
@@ -164,10 +164,10 @@ def build_graph(original_df, output_path):
             }
 
     # ==========================================
-    # 5. Verification Node
+    # Verification Node
     # ==========================================
 
-    def verifier_node(state: DataFixState):
+    def verifier_node(state):
 
         try:
 
@@ -177,9 +177,6 @@ def build_graph(original_df, output_path):
                 state["rules"],
                 state["repair_plan"]
             )
-
-            # Check that known repairable issues
-            # have actually been resolved.
 
             if verification["passed"]:
 
@@ -202,13 +199,30 @@ def build_graph(original_df, output_path):
                     )
 
                 if any(
-                    verification[
-                        "remaining_inconsistent_text"
-                    ].values()
+                    verification.get(
+                        "remaining_numeric_type_mismatch", {}
+                    ).values()
                 ):
 
                     verification["issues"].append(
-                        "Inconsistent text values remain"
+                        "Numeric column type mismatch remains"
+                    )
+
+                if (
+                    any(
+                        verification.get(
+                            "remaining_inconsistent_text", {}
+                        ).values()
+                    )
+                    or any(
+                        verification.get(
+                            "remaining_text_format_changes", {}
+                        ).values()
+                    )
+                ):
+
+                    verification["issues"].append(
+                        "Text formatting issues remain"
                     )
 
                 verification["passed"] = (
@@ -219,7 +233,7 @@ def build_graph(original_df, output_path):
 
             verification = {
                 "passed": False,
-                "issues": [str(error)]
+                "issues": [type(error).__name__]
             }
 
         if verification["passed"]:
@@ -239,10 +253,10 @@ def build_graph(original_df, output_path):
         }
 
     # ==========================================
-    # 6. Export Node
+    # Export Node
     # ==========================================
 
-    def export_node(state: DataFixState):
+    def export_node(state):
 
         path = Path(output_path)
 
@@ -264,7 +278,7 @@ def build_graph(original_df, output_path):
         }
 
     # ==========================================
-    # 7. Conditional Routing
+    # Conditional Routing
     # ==========================================
 
     def retry_or_stop(state):
@@ -280,39 +294,48 @@ def build_graph(original_df, output_path):
 
         return "stop"
 
+
     def after_planning(state):
 
         if state["status"] == "planning_error":
+
             return "stop"
 
         if state["status"] == "plan_ready":
+
             return "approve"
 
         return retry_or_stop(state)
 
+
     def after_approval(state):
 
         if state["approved"]:
+
             return "repair"
 
         return "stop"
 
+
     def after_repair(state):
 
         if state["status"] == "repaired":
+
             return "verify"
 
         return retry_or_stop(state)
 
+
     def after_verification(state):
 
         if state["status"] == "verified":
+
             return "export"
 
         return retry_or_stop(state)
 
     # ==========================================
-    # 8. Build LangGraph Workflow
+    # Build LangGraph Workflow
     # ==========================================
 
     workflow = StateGraph(DataFixState)
@@ -324,13 +347,9 @@ def build_graph(original_df, output_path):
     workflow.add_node("verifier", verifier_node)
     workflow.add_node("export", export_node)
 
-    # Normal edges
-
     workflow.add_edge(START, "profiler")
 
     workflow.add_edge("profiler", "planner")
-
-    # Conditional edges
 
     workflow.add_conditional_edges(
         "planner",
@@ -373,10 +392,6 @@ def build_graph(original_df, output_path):
 
     workflow.add_edge("export", END)
 
-    # Enable human-in-the-loop checkpointing
-
-    memory = InMemorySaver()
-
     return workflow.compile(
-        checkpointer=memory
+        checkpointer=InMemorySaver()
     )

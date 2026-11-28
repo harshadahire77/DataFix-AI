@@ -1,0 +1,11 @@
+employee_id,employee_name,age,department,salary,experience,city
+101,Rahul,25,IT,45000,2,Pune
+102,Priya,28,hr,55000,4,Mumbai
+103,Amit,-5,it,60000,3,pune
+104,Sneha,29,Finance,,5,Delhi
+101,Rahul,25,IT,45000,2,Pune
+105,Neha,30,HR,99999999,6,MUMBAI
+106,Rohit,unknown,finance,35000,-2,delhi
+107,Anjali,27,IT,40000,3,PUNE
+108,Karan,32,HR,65000,7,Mumbai
+109,Pooja,26,Finance,48000,2,Pune

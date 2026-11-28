@@ -6,6 +6,7 @@ def offline_planner(profile, rules):
     unresolved = []
 
     def add_action(tool, column, reason, priority):
+
         actions.append({
             "tool": tool,
             "column": column,
@@ -13,7 +14,7 @@ def offline_planner(profile, rules):
             "priority": priority
         })
 
-    # Remove duplicate records
+    # Remove exact duplicate records
 
     if profile["duplicate_rows"] > 0:
 
@@ -29,9 +30,7 @@ def offline_planner(profile, rules):
     for column, rule in rules.items():
 
         if column not in profile["column_names"]:
-            continue
 
-        if column.lower() == "id":
             continue
 
         invalid_count = profile[
@@ -46,14 +45,19 @@ def offline_planner(profile, rules):
             "inconsistent_text"
         ].get(column, {})
 
+        format_changes = profile.get(
+            "text_format_changes", {}
+        ).get(column, 0)
+
+        type_mismatch = profile.get(
+            "numeric_type_mismatch", {}
+        ).get(column, False)
+
+        # Numeric conversion
+
         if rule.get("numeric"):
 
-            dtype = profile["data_types"][column]
-
-            if (
-                invalid_count > 0
-                or dtype in ["str", "string", "object"]
-            ):
+            if invalid_count > 0 or type_mismatch:
 
                 add_action(
                     "convert_to_numeric",
@@ -61,6 +65,8 @@ def offline_planner(profile, rules):
                     "Numeric conversion required",
                     "high"
                 )
+
+        # Negative value repair
 
         if rule.get("non_negative"):
 
@@ -73,33 +79,30 @@ def offline_planner(profile, rules):
                     "high"
                 )
 
+        # Text normalization
+
         if rule.get("normalize_text"):
 
-            if inconsistent:
+            if inconsistent or format_changes > 0:
 
                 add_action(
                     "normalize_text",
                     column,
-                    "Inconsistent text formatting detected",
+                    "Text formatting requires normalization",
                     "medium"
                 )
 
-    # Preserve missing values
+    # Missing values require manual review
 
-    for column, count in profile[
-        "missing_values"
-    ].items():
+    for column, count in profile["missing_values"].items():
 
         unresolved.append(
-            f"{column}: {count} missing values "
-            "require manual review"
+            f"{column}: {count} missing values require review"
         )
 
-    # Preserve potential outliers
+    # Outliers require manual review
 
-    for column, count in profile[
-        "potential_outliers"
-    ].items():
+    for column, count in profile["potential_outliers"].items():
 
         if count > 0:
 
